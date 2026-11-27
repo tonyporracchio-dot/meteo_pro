@@ -351,6 +351,7 @@
                 </div>
                 <div id="ecmwfLegend" class="pt-1"></div>
                 <p id="ecmwfHRStatus" class="text-[10px] text-sky-300 min-h-[1rem]"></p>
+                <p id="ecmwfRunInfo" class="text-[10px] text-slate-300"></p>
                 <p class="text-[10px] text-slate-400">Dati ECMWF IFS 0.25° via Open-Meteo (open-data, CC-BY 4.0)</p>
             </div>
         </section>
@@ -963,9 +964,9 @@
             geop500: { variable: 'geopotential_height_500hPa', label: 'Geopotenziale 500 hPa', unit: 'm', contourStep: 40, labelDiv: 10,
                        note: 'Isoipse ogni 4 dam (etichette in decametri)', ticks: [5000, 5200, 5400, 5600, 5800],
                        stops: [[5000,[60,40,150,255]], [5200,[60,100,210,255]], [5360,[90,170,240,255]], [5460,[190,230,250,255]], [5540,[250,250,190,255]], [5620,[255,210,110,255]], [5700,[250,150,60,255]], [5800,[225,70,40,255]], [5900,[150,25,40,255]]] },
-            precip:  { variable: 'precipitation', label: 'Precipitazione 3h', unit: 'mm/3h', contourLevels: [0.5, 1, 2, 5, 10, 20, 40], labelDiv: 1, lutPow: 0.5,
+            precip:  { variable: 'precipitation', label: 'Precipitazione 3h', unit: 'mm/3h', contourLevels: [0.5, 1, 2, 5, 10, 20, 40], labelDiv: 1, lutPow: 0.5, noLabels: true,
                        note: 'Somma delle 3 ore precedenti; isolinee a 0,5 · 1 · 2 · 5 · 10 · 20 · 40 mm', ticks: [0.5, 1, 2, 5, 10, 25, 60],
-                       stops: [[0.1,[255,255,255,0]], [0.1,[190,225,255,140]], [0.5,[140,195,255,175]], [1,[90,160,250,200]], [2,[50,120,235,215]], [4,[30,170,110,225]], [7,[110,200,50,235]], [10,[250,230,40,240]], [15,[250,170,30,245]], [25,[245,90,30,250]], [40,[220,30,50,255]], [60,[180,20,140,255]], [100,[110,20,170,255]]] }
+                       stops: [[0.1,[255,255,255,0]], [0.1,[190,225,255,185]], [0.5,[140,195,255,210]], [1,[90,160,250,228]], [2,[50,120,235,238]], [4,[30,170,110,245]], [7,[110,200,50,250]], [10,[250,230,40,252]], [15,[250,170,30,254]], [25,[245,90,30,255]], [40,[220,30,50,255]], [60,[180,20,140,255]], [100,[110,20,170,255]]] }
         };
         // Tabella colori precalcolata (LUT). Per le precipitazioni l'indice è non lineare (radice quadrata):
         // così i valori bassi (0,1-5 mm), i più frequenti, hanno molte più sfumature di colore.
@@ -1161,6 +1162,29 @@
         let ecmwfHR = null, ecmwfHRPromise = null, ecmwfHRFailedAt = 0, ecmwfLastBulkEnd = 0;
         const ecmwfSleep = ms => new Promise(r => setTimeout(r, ms));
 
+        // Ora della run ECMWF: dai metadati Open-Meteo; se non disponibili, stima (run 00/06/12/18 UTC, ~7 h di ritardo)
+        let ecmwfRunTime = null;
+        async function showEcmwfRunInfo() {
+            const el = document.getElementById('ecmwfRunInfo');
+            if (!el) return;
+            let est = false;
+            if (!ecmwfRunTime) {
+                try {
+                    const r = await fetch('https://api.open-meteo.com/data/ecmwf_ifs025/static/meta.json');
+                    const j = await r.json();
+                    if (j && j.last_run_initialisation_time) ecmwfRunTime = new Date(j.last_run_initialisation_time * 1000);
+                } catch (e) { /* si usa la stima */ }
+            }
+            if (!ecmwfRunTime) {
+                const t = new Date(Date.now() - 7 * 3600000);
+                t.setUTCHours(Math.floor(t.getUTCHours() / 6) * 6, 0, 0, 0);
+                ecmwfRunTime = t; est = true;
+            }
+            const d = ecmwfRunTime;
+            const loc = `${d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
+            el.textContent = `Run ECMWF: ${String(d.getUTCHours()).padStart(2, '0')}:00 UTC (${loc} ora locale)${est ? ' · stimata' : ''}`;
+        }
+
         function setEcmwfHRStatus(msg) { const el = document.getElementById('ecmwfHRStatus'); if (el) el.textContent = msg || ''; }
 
         function loadEcmwfHRFromStorage() {
@@ -1181,7 +1205,6 @@
             const base = ecmwfEndpoint || await pickEcmwfEndpoint();
             const wait = ECMWF_MINUTE_GUARD_MS - (Date.now() - ecmwfLastBulkEnd);
             if (ecmwfLastBulkEnd && wait > 0) {
-                setEcmwfHRStatus(`Dettaglio alta risoluzione: attendo ${Math.ceil(wait / 1000)} s per rispettare il limite di richieste...`);
                 await ecmwfSleep(wait);
             }
             const points = [];
@@ -1363,7 +1386,7 @@
             sets.forEach(st => { const d = contourData(st.grid, st.grid.length, st.grid[0].length, p, st.geo, st.skip); lines.push(...d.lines); labels.push(...d.labels); });
             // Un'unica polilinea multi-segmento (non migliaia di elementi): molto più veloce da disegnare
             if (lines.length) ecmwfContourLayer = L.polyline(lines, { color: '#0f172a', weight: p === ECMWF_PARAMS.precip ? 1 : 1.3, opacity: p === ECMWF_PARAMS.precip ? 0.4 : 0.85, interactive: false, smoothFactor: 1 }).addTo(ecmwfLeafletMap);
-            ecmwfLabelLayer = L.layerGroup(labels.map(lb => L.marker(lb.latlon, {
+            ecmwfLabelLayer = L.layerGroup((p.noLabels ? [] : labels).map(lb => L.marker(lb.latlon, {
                 icon: L.divIcon({ className: '', html: `<span style="font-size:10px;font-weight:700;color:#fff;background:rgba(15,23,42,${p === ECMWF_PARAMS.precip ? 0.5 : 0.85});padding:0 3px;border-radius:4px;white-space:nowrap;transform:translate(-50%,-50%);display:inline-block;">${lb.text}</span>`, iconSize: [0, 0] }),
                 interactive: false
             }))).addTo(ecmwfLeafletMap);
@@ -1380,7 +1403,7 @@
             legendEl.innerHTML = `
                 <div class="h-2.5 rounded-full border border-white/20" style="background: linear-gradient(90deg, ${gradientCss});"></div>
                 <div class="relative h-3.5 mt-0.5 text-[10px] text-slate-300 mx-2">${ticks}</div>
-                <p class="text-[10px] text-slate-400">${p.unit} · ${p.note} · Tocca la mappa per leggere il valore.</p>`;
+                <p class="text-[10px] text-slate-400">${p.unit} · ${p.note}</p>`;
         }
 
         let ecmwfCurrentFine = null, ecmwfCurrentHRFine = null;
@@ -1549,6 +1572,7 @@
                 if (slider) { slider.min = nowIdx; slider.max = field.grids.length - 1; slider.value = ecmwfTimelineIndex; }
                 setEcmwfOverlay('hidden');
                 renderEcmwfFrame(ecmwfTimelineIndex);
+                showEcmwfRunInfo();
                 if (param === 'precip') startEcmwfHR(); // in background: la mappa standard resta subito utilizzabile
             } catch (err) {
                 console.error('Errore caricamento mappa ECMWF:', err);
@@ -1831,6 +1855,108 @@
             });
         }
 
+        // ---- Dati reali ARPA Lombardia (open data, dati.lombardia.it) per le ore già passate di oggi ----
+        // Vale solo in Lombardia. Sostituisce temperatura e pioggia (mm) dei modelli con le misure della stazione più vicina.
+        const ARPA = { base: 'https://www.dati.lombardia.it/resource/', registry: 'nf78-nj6b', readings: '647i-nhxk', maxKm: 20, regKey: 'arpa_registry_v1', regTtlMs: 7 * 24 * 3600 * 1000 };
+        const arpaInLombardia = (lat, lon) => lat >= 44.6 && lat <= 46.65 && lon >= 8.4 && lon <= 11.45;
+        const arpaKm = (la1, lo1, la2, lo2) => { const R = 6371, r = Math.PI / 180, dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r; const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(a)); };
+
+        async function arpaGetRegistry() {
+            try {
+                const raw = localStorage.getItem(ARPA.regKey);
+                if (raw) { const o = JSON.parse(raw); if (o && Date.now() - o.ts < ARPA.regTtlMs && Array.isArray(o.rows) && o.rows.length) return o.rows; }
+            } catch (e) { /* senza cache */ }
+            const q = `${ARPA.base}${ARPA.registry}.json?$select=idsensore,tipologia,nomestazione,lat,lng,storico,datastop&$where=${encodeURIComponent("tipologia in('Temperatura','Precipitazione')")}&$limit=5000`;
+            const res = await fetch(q);
+            if (!res.ok) throw new Error('ARPA registro HTTP ' + res.status);
+            const rows = (await res.json())
+                .filter(r => String(r.storico || 'N').toUpperCase() !== 'S' && !r.datastop && r.lat && r.lng)
+                .map(r => ({ id: r.idsensore, tipo: r.tipologia, nome: r.nomestazione, lat: parseFloat(r.lat), lon: parseFloat(r.lng) }))
+                .filter(r => isFinite(r.lat) && isFinite(r.lon));
+            try { localStorage.setItem(ARPA.regKey, JSON.stringify({ ts: Date.now(), rows })); } catch (e) { /* quota */ }
+            return rows;
+        }
+
+        async function arpaGetReadings(idsensore, sinceMs) {
+            // gli orari ARPA sono in ora solare (UTC+1): si chiede con il margine di 1 h e si converte in istante reale
+            const d = new Date(sinceMs - 2 * 3600000 + 3600000);
+            const iso = d.toISOString().slice(0, 19);
+            const where = `idsensore='${idsensore}' AND data >= '${iso}'`;
+            const res = await fetch(`${ARPA.base}${ARPA.readings}.json?$select=data,valore,stato&$where=${encodeURIComponent(where)}&$order=data&$limit=2000`);
+            if (!res.ok) throw new Error('ARPA misure HTTP ' + res.status);
+            return (await res.json()).map(r => {
+                const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(r.data || '');
+                const v = parseFloat(r.valore);
+                if (!m || !isFinite(v) || v <= -9990) return null;
+                return { t: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - 3600000, v };
+            }).filter(Boolean);
+        }
+
+        // Sostituisce nelle ore passate di oggi temperatura e pioggia con le misure. Non lancia mai: in caso di problemi restano i dati di modello.
+        async function applyArpaObservations(lat, lon, hourly, current) {
+            try {
+                if (!arpaInLombardia(lat, lon) || !hourly || !hourly.time) return null;
+                const registry = await arpaGetRegistry();
+                const nearest = tipo => registry.filter(r => r.tipo === tipo).map(r => ({ ...r, km: arpaKm(lat, lon, r.lat, r.lon) })).filter(r => r.km <= ARPA.maxKm).sort((a, b) => a.km - b.km);
+                const temps = nearest('Temperatura'), rains = nearest('Precipitazione');
+                const startMs = new Date(hourly.time[0]).getTime();
+                const nowMs = Date.now(), curHourStart = Math.floor(nowMs / 3600000) * 3600000;
+                const obs = new Array(hourly.time.length).fill(false);
+                const info = {};
+                const hourIndex = t => { const k = Math.floor((t - startMs) / 3600000); return k >= 0 && k < hourly.time.length ? k : -1; };
+
+                // prima stazione vicina che restituisce davvero dati recenti (massimo 3 tentativi)
+                // si preferisce la stazione più vicina con dati recenti (< 2 h); altrimenti quella con i dati più freschi
+                const pickFresh = async list => {
+                    let best = null;
+                    for (const st of list.slice(0, 4)) {
+                        const rd = await arpaGetReadings(st.id, startMs);
+                        if (!rd.length) continue;
+                        const lastT = rd[rd.length - 1].t;
+                        if (nowMs - lastT < 2 * 3600000) return { st, rd };
+                        if (!best || lastT > best.rd[best.rd.length - 1].t) best = { st, rd };
+                    }
+                    return best;
+                };
+                const tPick = await pickFresh(temps);
+                for (const { st, rd } of tPick ? [tPick] : []) {
+                    const acc = {};
+                    rd.forEach(x => { const k = hourIndex(x.t); if (k >= 0) (acc[k] = acc[k] || []).push(x.v); });
+                    Object.keys(acc).forEach(k => {
+                        const idx = +k;
+                        if (startMs + idx * 3600000 >= curHourStart) return; // ora in corso: incompleta
+                        hourly.temperature_2m[idx] = Math.round(acc[k].reduce((a, b) => a + b, 0) / acc[k].length * 10) / 10;
+                        obs[idx] = true;
+                    });
+                    const last = rd[rd.length - 1];
+                    if (current && nowMs - last.t < 40 * 60000) current.temperature_2m = last.v;
+                    info.temp = { nome: st.nome, km: st.km };
+                    break;
+                }
+                const rPick = await pickFresh(rains);
+                for (const { st, rd } of rPick ? [rPick] : []) {
+                    const acc = {};
+                    rd.forEach(x => { const k = hourIndex(x.t); if (k >= 0) acc[k] = (acc[k] || 0) + Math.max(0, x.v); });
+                    Object.keys(acc).forEach(k => {
+                        const idx = +k;
+                        if (startMs + idx * 3600000 >= curHourStart) return;
+                        const mm = Math.round(acc[k] * 10) / 10;
+                        if (hourly.precipitation) hourly.precipitation[idx] = mm;
+                        if (hourly.precipitation_probability) hourly.precipitation_probability[idx] = mm > 0 ? 100 : 0;
+                        obs[idx] = true;
+                    });
+                    info.rain = { nome: st.nome, km: st.km };
+                    break;
+                }
+                if (!info.temp && !info.rain) return null;
+                hourly._observed = obs;
+                return info;
+            } catch (e) {
+                console.warn('ARPA Lombardia non disponibile, uso i dati di modello:', e);
+                return null;
+            }
+        }
+
         async function fetchWeatherForLocation(lat, lon, locationName) {
             const loader = document.getElementById('mainLoader'); if (loader) loader.classList.remove('opacity-0', 'pointer-events-none');
             currentLat = lat; currentLon = lon; currentCityName = locationName; lastFetchTimestamp = Date.now();
@@ -1886,7 +2012,8 @@
                     }
                 }
 
-                currentWeatherData = { current: baseData.current, hourly: mergedHourly, daily: ecmwfData.daily, locationName, modelInfo: "ICON-D2 + ECMWF" };
+                const arpaInfo = await Promise.race([applyArpaObservations(lat, lon, mergedHourly, baseData.current), new Promise(r => setTimeout(() => r(null), 6000))]);
+                currentWeatherData = { current: baseData.current, hourly: mergedHourly, daily: ecmwfData.daily, locationName, modelInfo: "ICON-D2 + ECMWF", arpaInfo };
                 renderWeatherUI(currentWeatherData); initOrUpdateRadar(lat, lon);
             } catch (error) {
                 console.error("Weather fetch error:", error); showToast("Errore di caricamento. Riprova più tardi.");
@@ -2230,6 +2357,21 @@
             
             document.getElementById('modalDayTitle').innerText = `Previsioni - ${dayTitle}`;
             document.getElementById('modalDaySubtitle').innerText = dateObj.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            {
+                const subEl = document.getElementById('modalDaySubtitle');
+                let note = document.getElementById('modalArpaNote');
+                if (!note) { note = document.createElement('div'); note.id = 'modalArpaNote'; note.className = 'text-xs text-slate-300 mt-0.5'; subEl.insertAdjacentElement('afterend', note); }
+                const ai = currentWeatherData.arpaInfo;
+                if (dayIndex === 0 && ai && (ai.temp || ai.rain)) {
+                    const esc = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+                    const link = n => `<a href="${/brera/i.test(n) ? 'https://www.arpalombardia.it/temi-ambientali/meteo-e-clima/clima/la-stazione-di-milano-brera/' : /bollate/i.test(n) ? 'http://www.centrometeolombardo.com/content.asp?ContentID=7299&ContentType=Stazioni' : 'https://www.dati.lombardia.it/d/647i-nhxk'}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">${esc(n)}</a>`;
+                    let stations;
+                    if (ai.temp && ai.rain && ai.temp.nome === ai.rain.nome) stations = `<div>${link(ai.temp.nome)}</div>`;
+                    else stations = [ai.temp && `<div>Temperatura: ${link(ai.temp.nome)}</div>`, ai.rain && `<div>Pioggia: ${link(ai.rain.nome)}</div>`].filter(Boolean).join('');
+                    note.innerHTML = `<div><span class="text-emerald-300">●</span> = misurato da ARPA Lombardia</div>${stations}`;
+                    note.classList.remove('hidden');
+                } else { note.innerHTML = ''; note.classList.add('hidden'); }
+            }
             modalList.innerHTML = '';
 
             const startIndex = dayIndex * 24, endIndex = startIndex + 24;
@@ -2382,7 +2524,7 @@
                 const item = document.createElement('div');
                 item.className = 'flex items-center justify-between p-3 sm:p-3.5 bg-white/5 hover:bg-white/15 rounded-xl transition border border-white/10 text-base gap-2';
                 item.innerHTML = `
-                    <div class="w-16 sm:w-20 font-bold text-sky-200 text-base sm:text-lg shrink-0">${hourTime.getHours().toString().padStart(2, '0')}:00</div>
+                    <div class="w-16 sm:w-20 font-bold text-sky-200 text-base sm:text-lg shrink-0">${hourTime.getHours().toString().padStart(2, '0')}:00${(currentWeatherData.hourly._observed && currentWeatherData.hourly._observed[i]) ? ' <span title="Dato misurato da stazione ARPA" class="text-emerald-300 text-xs align-middle">●</span>' : ''}</div>
                     <div class="flex items-center justify-center w-12 sm:w-16">${getSVGIcon(reconcileRainIcon(wInfo.icon, rainMm), "w-9 h-9 sm:w-10 sm:h-10", checkIsNight(hourTime.getHours()))}</div>
                     <div class="flex flex-col items-center justify-center text-center w-28">
                         ${(rainMm > 0 || rainProb > 0) ? `<span class="text-xs sm:text-sm font-semibold text-sky-200/90 leading-tight">${rainProb}%</span><span class="text-sm sm:text-base font-extrabold text-sky-100 leading-tight">${rainMm.toFixed(1)} mm</span><div class="flex items-center justify-center gap-1 mt-0.5">${getRainDotsHTML(rainMm)}</div>` : ``}
