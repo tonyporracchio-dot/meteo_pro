@@ -2362,15 +2362,18 @@
                 let note = document.getElementById('modalArpaNote');
                 if (!note) { note = document.createElement('div'); note.id = 'modalArpaNote'; note.className = 'text-xs text-slate-300 mt-0.5'; subEl.insertAdjacentElement('afterend', note); }
                 const ai = currentWeatherData.arpaInfo;
+                const isBollate = /bollate/i.test(currentWeatherData.locationName || '');
+                const cmlLink = '<div>Stazione di Bollate: <a href="http://www.centrometeolombardo.com/content.asp?contentid=7299&ContentType=Stazioni" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">Centro Meteo Lombardo</a></div>';
                 if (dayIndex === 0 && ai && (ai.temp || ai.rain)) {
                     const esc = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
                     const link = n => `<a href="${/brera/i.test(n) ? 'https://www.arpalombardia.it/temi-ambientali/meteo-e-clima/clima/la-stazione-di-milano-brera/' : /bollate/i.test(n) ? 'http://www.centrometeolombardo.com/content.asp?ContentID=7299&ContentType=Stazioni' : 'https://www.dati.lombardia.it/d/647i-nhxk'}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">${esc(n)}</a>`;
                     let stations;
                     if (ai.temp && ai.rain && ai.temp.nome === ai.rain.nome) stations = `<div>${link(ai.temp.nome)}</div>`;
                     else stations = [ai.temp && `<div>Temperatura: ${link(ai.temp.nome)}</div>`, ai.rain && `<div>Pioggia: ${link(ai.rain.nome)}</div>`].filter(Boolean).join('');
-                    note.innerHTML = `<div><span class="text-emerald-300">●</span> = misurato da ARPA Lombardia</div>${stations}`;
+                    note.innerHTML = `<div><span class="text-emerald-300">●</span> = misurato da ARPA Lombardia</div>${stations}${isBollate ? cmlLink : ''}`;
                     note.classList.remove('hidden');
-                } else { note.innerHTML = ''; note.classList.add('hidden'); }
+                } else if (dayIndex === 0 && isBollate) { note.innerHTML = cmlLink; note.classList.remove('hidden'); }
+                else { note.innerHTML = ''; note.classList.add('hidden'); }
             }
             modalList.innerHTML = '';
 
